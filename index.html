@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AirScroll Dhakaiya | Kacchi Biryani</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Added Hind Siliguri for Bengali text -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=Space+Grotesk:wght@500;700&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- MediaPipe Dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0f172a;
+            color: #e2e8f0;
+            overflow-x: hidden;
+            scroll-behavior: auto;
+            cursor: none;
+        }
+        
+        /* Bengali Font Class */
+        .bn {
+            font-family: 'Hind Siliguri', sans-serif;
+        }
+        
+        h1, h2, h3 {
+            font-family: 'Space Grotesk', sans-serif;
+        }
+
+        h1 .bn, h2 .bn, h3 .bn {
+            font-family: 'Hind Siliguri', sans-serif;
+        }
+
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #d97706; border-radius: 4px; }
+
+        .spatial-cursor {
+            position: fixed;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 9999;
+            transform: translate(-50%, -50%);
+            transition: width 0.2s, height 0.2s, background-color 0.2s;
+            mix-blend-mode: exclusion;
+        }
+
+        .spatial-cursor.active {
+            width: 40px;
+            height: 40px;
+            background-color: #fbbf24; /* Amber for Biryani theme */
+            border: 2px solid white;
+        }
+
+        .spatial-cursor.idle {
+            border: 2px solid #f59e0b;
+            background-color: transparent;
+        }
+
+        .camera-feed-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            width: 240px;
+            height: 180px;
+            border-radius: 16px;
+            overflow: hidden;
+            border: 2px solid #78350f;
+            background: #000;
+            z-index: 50;
+            box-shadow: 0 10px 30px -10px rgba(0,0,0,0.5);
+        }
+
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(251, 191, 36, 0.1);
+        }
+
+        /* Loading Overlay */
+        #loading {
+            position: fixed;
+            inset: 0;
+            background: #0f172a;
+            z-index: 10000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+        }
+
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 4px solid #334155;
+            border-top: 4px solid #f59e0b;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <!-- Loading Screen -->
+    <div id="loading">
+        <div class="spinner mb-4"></div>
+        <h2 class="text-xl font-bold text-amber-500">Initializing AirScroll...</h2>
+        <p class="text-slate-400 mt-2 text-sm">Please allow camera access.</p>
+    </div>
+
+    <!-- Spatial Cursor -->
+    <div id="cursor" class="spatial-cursor idle"></div>
+
+    <!-- Camera Feed PIP -->
+    <div class="camera-feed-container glass-panel group">
+        <video id="input_video" class="absolute inset-0 w-full h-full object-cover opacity-50 transform scale-x-[-1]"></video>
+        <canvas id="output_canvas" class="absolute inset-0 w-full h-full transform scale-x-[-1]"></canvas>
+        <div class="absolute bottom-2 left-2 text-[10px] font-mono text-white bg-black/50 px-2 py-1 rounded">
+            STATUS: <span id="status-text" class="text-amber-500">WAITING</span>
+        </div>
+        <!-- Status Indicator Icon -->
+        <div id="gesture-icon" class="absolute top-2 right-2 text-white opacity-0 transition-opacity duration-300">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11" />
+            </svg>
+        </div>
+    </div>
+
+    <!-- Navigation Bar -->
+    <nav class="fixed top-0 w-full z-40 glass-panel border-b border-amber-900/30">
+        <div class="max-w-4xl mx-auto px-6 py-4 flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <div class="w-8 h-8 bg-amber-500 rounded-lg flex items-center justify-center shadow-lg shadow-amber-500/20">
+                    <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path></svg>
+                </div>
+                <div class="flex flex-col">
+                    <span class="font-bold text-xl tracking-tight leading-none">AirScroll <span class="text-amber-400">Dhakaiya</span></span>
+                    <span class="text-[10px] text-amber-200/60 uppercase tracking-widest bn">এয়ার-স্ক্রোল ঢাকাইয়া</span>
+                </div>
+            </div>
+            <div class="hidden md:flex gap-6 text-sm font-medium text-slate-300">
+                <span id="scroll-velocity" class="font-mono text-amber-500">Vel: 0</span>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content: The Recipe -->
+    <main class="pt-28 pb-32 px-6 max-w-3xl mx-auto relative z-10">
+        
+        <!-- Header -->
+        <header class="mb-12 text-center">
+            <div class="inline-block px-3 py-1 bg-amber-900/30 text-amber-300 rounded-full text-xs font-bold tracking-wider mb-4 border border-amber-700/50">HANDS-FREE • স্পর্শবিহীন</div>
+            <h1 class="text-5xl md:text-7xl font-bold mb-3 bg-clip-text text-transparent bg-gradient-to-r from-amber-200 to-orange-400">
+                Old Dhaka Kacchi
+            </h1>
+            <h2 class="text-3xl md:text-4xl text-slate-300 mb-6 bn font-semibold">
+                পুরান ঢাকার কাচ্চি বিরিয়ানি
+            </h2>
+            <p class="text-lg text-slate-400 leading-relaxed max-w-2xl mx-auto mb-2">
+                The crown jewel of Bangladeshi cuisine. Raw marinated mutton layered with aromatic rice, sealed in a pot, and slow-cooked to perfection.
+            </p>
+            <p class="text-base text-slate-500 leading-relaxed max-w-2xl mx-auto bn">
+                বাংলাদেশি খাবারের মুকুটমণি। মশলা মাখানো কাঁচা মাংস এবং সুগন্ধি চালের স্তর দিয়ে হাঁড়ির মুখ বন্ধ করে 'দম'-এ রান্না করা এক ঐতিহ্যবাহী খাবার।
+            </p>
+        </header>
+
+        <!-- Stats Grid -->
+        <div class="grid grid-cols-3 gap-4 mb-12">
+            <div class="bg-slate-800/50 p-6 rounded-2xl border border-amber-900/30 text-center">
+                <div class="text-3xl font-bold text-amber-400 mb-1">3.5</div>
+                <div class="text-xs text-slate-400 uppercase tracking-widest">Hours / ঘণ্টা</div>
+            </div>
+            <div class="bg-slate-800/50 p-6 rounded-2xl border border-amber-900/30 text-center">
+                <div class="text-3xl font-bold text-amber-400 mb-1">High</div>
+                <div class="text-xs text-slate-400 uppercase tracking-widest">Skill / দক্ষতা</div>
+            </div>
+            <div class="bg-slate-800/50 p-6 rounded-2xl border border-amber-900/30 text-center">
+                <div class="text-3xl font-bold text-amber-400 mb-1">6</div>
+                <div class="text-xs text-slate-400 uppercase tracking-widest">Servings / জন</div>
+            </div>
+        </div>
+
+        <hr class="border-amber-900/30 mb-12">
+
+        <!-- Ingredients -->
+        <section class="mb-16">
+            <h2 class="text-3xl font-bold mb-2 flex items-center gap-3 text-amber-100">
+                <span class="w-2 h-8 bg-amber-500 rounded-full"></span>
+                Ingredients
+            </h2>
+            <h3 class="text-xl text-amber-400/80 mb-8 bn ml-5">উপকরণ</h3>
+
+            <ul class="space-y-4">
+                <li class="flex items-center gap-4 bg-slate-800/30 p-4 rounded-xl border border-amber-900/20 hover:border-amber-500/30 transition-colors">
+                    <div class="w-6 h-6 rounded-full border-2 border-amber-500 flex-shrink-0"></div>
+                    <div>
+                        <span class="text-lg block text-slate-200">2kg Mutton (Leg meat, large cuts)</span>
+                        <span class="text-slate-400 bn">২ কেজি খাসির মাংস (বড় টুকরা)</span>
+                    </div>
+                </li>
+                <li class="flex items-center gap-4 bg-slate-800/30 p-4 rounded-xl border border-amber-900/20 hover:border-amber-500/30 transition-colors">
+                    <div class="w-6 h-6 rounded-full border-2 border-amber-500 flex-shrink-0"></div>
+                    <div>
+                        <span class="text-lg block text-slate-200">1kg Basmati or Chinigura Rice</span>
+                        <span class="text-slate-400 bn">১ কেজি বাসমতি বা চিনিগুঁড়া চাল</span>
+                    </div>
+                </li>
+                <li class="flex items-center gap-4 bg-slate-800/30 p-4 rounded-xl border border-amber-900/20 hover:border-amber-500/30 transition-colors">
+                    <div class="w-6 h-6 rounded-full border-2 border-amber-500 flex-shrink-0"></div>
+                    <div>
+                        <span class="text-lg block text-slate-200">Potatoes (Fried with orange food color)</span>
+                        <span class="text-slate-400 bn">আলু (জর্দার রঙ দিয়ে ভাজা)</span>
+                    </div>
+                </li>
+                <li class="flex items-center gap-4 bg-slate-800/30 p-4 rounded-xl border border-amber-900/20 hover:border-amber-500/30 transition-colors">
+                    <div class="w-6 h-6 rounded-full border-2 border-amber-500 flex-shrink-0"></div>
+                    <div>
+                        <span class="text-lg block text-slate-200">Saffron soaked in milk & Ghee</span>
+                        <span class="text-slate-400 bn">দুধে ভেজানো জাফরান ও খাঁটি ঘি</span>
+                    </div>
+                </li>
+                <li class="flex items-center gap-4 bg-slate-800/30 p-4 rounded-xl border border-amber-900/20 hover:border-amber-500/30 transition-colors">
+                    <div class="w-6 h-6 rounded-full border-2 border-amber-500 flex-shrink-0"></div>
+                    <div>
+                        <span class="text-lg block text-slate-200">Shahi Jeera, Star Anise, Nutmeg, Mace</span>
+                        <span class="text-slate-400 bn">শাহি জিরা, বাদিয়ান, জয়ফল, জয়ত্রী</span>
+                    </div>
+                </li>
+            </ul>
+        </section>
+
+        <!-- Instructions -->
+        <section class="space-y-12">
+            <h2 class="text-3xl font-bold mb-2 flex items-center gap-3 text-amber-100">
+                <span class="w-2 h-8 bg-amber-500 rounded-full"></span>
+                Preparation
+            </h2>
+            <h3 class="text-xl text-amber-400/80 mb-8 bn ml-5">প্রস্তুত প্রণালী</h3>
+
+            <div class="group">
+                <div class="text-amber-500 font-mono text-sm mb-2">STEP 01</div>
+                <h3 class="text-2xl font-bold mb-2 text-slate-200">The Royal Marination</h3>
+                <h4 class="text-xl text-amber-400/90 mb-4 bn">শাহি মেরিনেশন</h4>
+                <p class="text-lg text-slate-300 leading-8 mb-3">
+                    Wash the mutton and drain all water. Marinate with ginger-garlic paste, yogurt, and most importantly—<strong>raw papaya paste</strong> (skin included). This tenderizes the meat. Add red chili, salt, and the special 'Kacchi Masala' (nutmeg, mace, cardamom powder). Let it rest for at least 3 hours.
+                </p>
+                <p class="text-base text-slate-400 leading-7 bn">
+                    মাংস ধুয়ে পানি ঝরিয়ে নিন। আদা-রসুন বাটা, টক দই এবং অবশ্যই <strong>কাঁচা পেঁপে বাটা</strong> (খোসা সহ) দিয়ে মেখে নিন। এটি মাংস নরম করতে সাহায্য করে। এরপর লাল মরিচ, লবণ এবং বিশেষ 'কাচ্চি মশলা' (জয়ফল, জয়ত্রী, এলাচ গুঁড়া) মিশিয়ে অন্তত ৩ ঘণ্টা রেখে দিন।
+                </p>
+            </div>
+
+            <div class="group">
+                <div class="text-amber-500 font-mono text-sm mb-2">STEP 02</div>
+                <h3 class="text-2xl font-bold mb-2 text-slate-200">Par-boiling Rice</h3>
+                <h4 class="text-xl text-amber-400/90 mb-4 bn">চাল আধা-সিদ্ধ করা</h4>
+                <p class="text-lg text-slate-300 leading-8 mb-3">
+                    Boil water with copious amounts of salt, shahi jeera, cinnamon, and cardamoms. Add the soaked rice. Cook until it is only <strong>50% done</strong>. It should still have a hard bite in the center. Drain immediately.
+                </p>
+                <p class="text-base text-slate-400 leading-7 bn">
+                    প্রচুর পরিমাণ লবণ, শাহি জিরা, দারুচিনি এবং এলাচ দিয়ে পানি ফুটান। ভেজানো চাল দিয়ে রান্না করুন যতক্ষণ না এটি <strong>৫০% সিদ্ধ</strong> হয়। চালের মাঝখানে শক্ত ভাব থাকতে হবে। এরপর দ্রুত পানি ঝরিয়ে ফেলুন।
+                </p>
+            </div>
+
+            <div class="group">
+                <div class="text-amber-500 font-mono text-sm mb-2">STEP 03</div>
+                <h3 class="text-2xl font-bold mb-2 text-slate-200">Layering the Pot</h3>
+                <h4 class="text-xl text-amber-400/90 mb-4 bn">হাঁড়িতে স্তর সাজানো</h4>
+                <p class="text-lg text-slate-300 leading-8 mb-3">
+                    In a heavy-bottomed pot, spread the marinated raw meat at the bottom. Place the fried potatoes and dried plums (alu bukhara) over the meat. Now, gently spread the par-boiled rice over the top. Do not press it down; keep it airy.
+                </p>
+                <p class="text-base text-slate-400 leading-7 bn">
+                    একটি ভারী তলযুক্ত হাঁড়িতে নিচে ম্যারিনেট করা কাঁচা মাংস ছড়িয়ে দিন। মাংসের ওপর ভাজা আলু এবং আলু বোখারা দিন। এবার আলতো করে আধা-সিদ্ধ চাল মাংসের ওপর ছড়িয়ে দিন। চাল চাপ দেবেন না, ঝরঝরে রাখুন।
+                </p>
+            </div>
+
+            <div class="group">
+                <div class="text-amber-500 font-mono text-sm mb-2">STEP 04</div>
+                <h3 class="text-2xl font-bold mb-2 text-slate-200">The Aroma Infusion</h3>
+                <h4 class="text-xl text-amber-400/90 mb-4 bn">ঘ্রাণের জাদুকরী ছোঁয়া</h4>
+                <p class="text-lg text-slate-300 leading-8 mb-3">
+                    Dissolve saffron in warm milk. Pour this golden liquid over the rice in a circular motion. Add generous dollops of Ghee and a splash of kewra water. Sprinkle fried onions (beresta) on top.
+                </p>
+                <p class="text-base text-slate-400 leading-7 bn">
+                    উষ্ণ দুধে জাফরান গুলিয়ে নিন। এই সোনালী মিশ্রণটি চালের ওপর চক্রাকারে ঢেলে দিন। এর সাথে দিন পর্যাপ্ত পরিমাণ ঘি এবং কেওড়া জল। সবশেষে উপরে ভাজা পেঁয়াজ বা বেরেস্তা ছড়িয়ে দিন।
+                </p>
+            </div>
+
+            <div class="group">
+                <div class="text-amber-500 font-mono text-sm mb-2">STEP 05</div>
+                <h3 class="text-2xl font-bold mb-2 text-slate-200">The Dum (Slow Cook)</h3>
+                <h4 class="text-xl text-amber-400/90 mb-4 bn">দম-এ রান্না</h4>
+                <p class="text-lg text-slate-300 leading-8 mb-3">
+                    Seal the pot lid with flour dough so no steam escapes. Cook on high heat for the first 10 minutes, then place the pot on a 'tawa' (griddle) and cook on very low heat for 1 to 1.5 hours. Let it rest before opening. The aroma will fill your soul.
+                </p>
+                <p class="text-base text-slate-400 leading-7 bn">
+                    হাঁড়ির মুখ আটার কাই দিয়ে ভালোভাবে বন্ধ করুন যেন বাষ্প বের হতে না পারে। প্রথম ১০ মিনিট উচ্চ তাপে রান্না করুন, এরপর হাড়িটি একটি তাওয়ার ওপর বসিয়ে খুব কম আঁচে ১ থেকে ১.৫ ঘণ্টা রান্না করুন। খোলার আগে কিছুক্ষণ অপেক্ষা করুন। এর সুঘ্রাণ আপনার মন ভরিয়ে দেবে।
+                </p>
+            </div>
+            
+            <div class="h-64 flex items-center justify-center border-2 border-dashed border-amber-900/30 rounded-2xl text-slate-500">
+                End of Recipe / রেসিপি সমাপ্ত
+            </div>
+        </section>
+
+    </main>
+
+    <!-- App Logic -->
+    <script type="module">
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const cursor = document.getElementById('cursor');
+        const loading = document.getElementById('loading');
+        const statusText = document.getElementById('status-text');
+        const gestureIcon = document.getElementById('gesture-icon');
+        const velocityText = document.getElementById('scroll-velocity');
+
+        // State
+        let isPinching = false;
+        let lastY = 0;
+        let scrollVelocity = 0;
+        let targetScrollY = 0;
+        let isTracking = false;
+
+        // Constants
+        const SCROLL_SENSITIVITY = 15;
+        const SMOOTHING = 0.1;
+        const PINCH_THRESHOLD = 0.05;
+
+        function onResults(results) {
+            if(!isTracking) {
+                isTracking = true;
+                loading.style.display = 'none';
+            }
+
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Draw skeleton - changed to Amber/Orange theme
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS,
+                             {color: '#f59e0b', lineWidth: 2}); // amber-500
+                drawLandmarks(canvasCtx, landmarks,
+                            {color: '#fffbeb', lineWidth: 1, radius: 2});
+
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+                
+                const distance = Math.hypot(
+                    indexTip.x - thumbTip.x,
+                    indexTip.y - thumbTip.y
+                );
+
+                const screenX = (1 - indexTip.x) * window.innerWidth;
+                const screenY = indexTip.y * window.innerHeight;
+
+                cursor.style.left = `${screenX}px`;
+                cursor.style.top = `${screenY}px`;
+
+                if (distance < PINCH_THRESHOLD) {
+                    if (!isPinching) {
+                        isPinching = true;
+                        lastY = screenY;
+                        cursor.classList.remove('idle');
+                        cursor.classList.add('active');
+                        statusText.innerText = "GRIPPING";
+                        statusText.classList.replace('text-amber-500', 'text-green-400');
+                        statusText.classList.replace('text-red-400', 'text-green-400');
+                        gestureIcon.style.opacity = '1';
+                    }
+
+                    const deltaY = lastY - screenY; 
+                    targetScrollY += deltaY * 2.5;
+                    lastY = screenY; 
+
+                } else {
+                    if (isPinching) {
+                        isPinching = false;
+                        cursor.classList.remove('active');
+                        cursor.classList.add('idle');
+                        statusText.innerText = "HOVERING";
+                        statusText.classList.replace('text-green-400', 'text-amber-500');
+                        gestureIcon.style.opacity = '0';
+                    }
+                    statusText.innerText = "HOVERING";
+                     statusText.classList.replace('text-red-400', 'text-amber-500');
+                }
+            } else {
+                statusText.innerText = "NO HAND";
+                statusText.classList.replace('text-green-400', 'text-red-400');
+                statusText.classList.replace('text-amber-500', 'text-red-400');
+            }
+            canvasCtx.restore();
+        }
+
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults(onResults);
+
+        function physicsLoop() {
+            if (Math.abs(targetScrollY) > 0.1) {
+                const move = targetScrollY * 0.15;
+                window.scrollBy(0, move);
+                targetScrollY -= move;
+                velocityText.innerText = `Vel: ${Math.round(targetScrollY)}`;
+            } else {
+                velocityText.innerText = `Vel: 0`;
+            }
+            requestAnimationFrame(physicsLoop);
+        }
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 320,
+            height: 240
+        });
+
+        camera.start().then(() => {
+            physicsLoop();
+            console.log("Camera started");
+        }).catch(err => {
+            loading.innerHTML = `<h2 class="text-red-500">Error</h2><p>${err.message}</p>`;
+        });
+
+    </script>
+</body>
+</html>
